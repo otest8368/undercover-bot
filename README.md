@@ -12,6 +12,15 @@ Le jeu Undercover dans un groupe Telegram, sans message privé.
 
 Le bot fonctionne tant que la fenêtre reste ouverte. `Ctrl+C` pour l'arrêter.
 
-## Modifier les mots
+## Ajouter des mots
 
-Les paires sont dans `PAIRES`, en haut de `undercover_bot.py`. Relance le bot après une modification.
+Crée `mots_perso.txt` à côté du bot, une paire par ligne :
+
+```
+Bowbee/Sting
+```
+
+Ces paires s'ajoutent à celles de `MOTS`, dans `undercover_bot.py`, dès la partie suivante.
+
+Une paire ne revient pas dans un groupe tant qu'il en reste d'autres. Pour remettre
+l'historique à zéro, supprime `paires_jouees.json`.

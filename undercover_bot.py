@@ -1,17 +1,20 @@
 """Bot Telegram Undercover : tout se joue dans le groupe, sans message privé.
 
-Installation : pip install "python-telegram-bot[rate-limiter]>=21"
+Installation : pip install "python-telegram-bot[rate-limiter]>=22.8"
 Lancement    : UNDERCOVER_TOKEN="123:abc" python3 undercover_bot.py
 """
 import asyncio
+import json
 import logging
 import os
 import random
 import unicodedata
 from html import escape
+from pathlib import Path
 
 from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
 from telegram.ext import (AIORateLimiter, Application, CallbackQueryHandler,
                           CommandHandler, MessageHandler, filters)
 
@@ -21,33 +24,55 @@ DUREE_INDICE = 90   # secondes pour donner son indice
 DUREE_VOTE = 120    # secondes pour voter
 DUREE_WHITE = 60    # secondes pour que Mr. White devine
 
-# Une paire = deux mots proches. Ajoute les tiennes ici.
-PAIRES = [
-    ("Ndolé", "Eru"), ("Makossa", "Bikutsi"), ("Beignet", "Croissant"),
-    ("Plantain", "Banane"), ("Bissap", "Jus de raisin"), ("Attiéké", "Couscous"),
-    ("Douala", "Yaoundé"), ("Moto-taxi", "Taxi"), ("Tontine", "Banque"),
-    ("Vin rouge", "Vin blanc"), ("Whisky", "Cognac"), ("Champagne", "Bière"),
-    ("Café", "Thé"), ("Pizza", "Burger"), ("Sucre", "Miel"),
-    ("Mayonnaise", "Ketchup"), ("Mangue", "Papaye"), ("Glace", "Yaourt"),
-    ("WhatsApp", "Telegram"), ("TikTok", "YouTube"), ("Facebook", "Instagram"),
-    ("DJ", "Chanteur"), ("Guitare", "Piano"), ("Boîte de nuit", "Bar"),
-    ("Mariage", "Anniversaire"), ("Église", "Mosquée"), ("Plage", "Piscine"),
-    ("Avion", "Hélicoptère"), ("Train", "Métro"), ("Vélo", "Trottinette"),
-    ("Médecin", "Infirmier"), ("Policier", "Gendarme"), ("Avocat", "Juge"),
-    ("Professeur", "Élève"), ("Président", "Roi"), ("Voisin", "Colocataire"),
-    ("Lion", "Tigre"), ("Chien", "Loup"), ("Crocodile", "Serpent"),
-    ("Abeille", "Guêpe"), ("Football", "Basket"), ("Boxe", "Judo"),
-    ("Montre", "Bracelet"), ("Lunettes", "Masque"), ("Parfum", "Savon"),
-    ("Canapé", "Lit"), ("Ordinateur", "Tablette"), ("Livre", "Journal"),
-    ("Secret", "Mensonge"), ("Jalousie", "Colère"), ("Rêve", "Cauchemar"),
-    ("Soleil", "Lune"), ("Pluie", "Neige"), ("Vampire", "Zombie"),
-]
+INTERVALLE_CHRONO = 15  # le chrono s'actualise à ce rythme, puis à 10 s et 5 s
+
+# Tes paires à toi : crée "mots_perso.txt" à côté de ce fichier, une paire par
+# ligne, séparée par "/" (exemple : Bowbee/Sting). Elles s'ajoutent à celles-ci.
+DOSSIER = Path(__file__).resolve().parent
+FICHIER_PERSO = DOSSIER / "mots_perso.txt"
+FICHIER_HISTORIQUE = DOSSIER / "paires_jouees.json"
+
+MOTS = """
+Ndolé/Eru, Makossa/Bikutsi, Beignet/Croissant, Plantain/Banane, Bissap/Jus de raisin, Attiéké/Couscous, Koki/Mets de pistache, Poulet DG/Poulet braisé, Poisson braisé/Poisson fumé, Bobolo/Miondo, Okok/Kwem, Sauce jaune/Sauce arachide, Soya/Merguez, Folléré/Grenadine, Puff-puff/Donut, Alloco/Frites, Garba/Thiéboudienne, Mafé/Yassa, Foufou/Purée, Igname/Manioc, Patate douce/Pomme de terre, Macabo/Taro, Kola/Bitter kola, Vin de palme/Bière de maïs, Piment/Poivre, Gingembre/Ail
+Douala/Yaoundé, Kribi/Limbé, Bafoussam/Bamenda, Mont Cameroun/Kilimandjaro, Abidjan/Dakar, Lagos/Kinshasa, Gabon/Congo, Nigeria/Ghana, Sénégal/Mali, Paris/Londres, Marseille/Lyon, New York/Los Angeles, Montréal/Québec, Dubaï/Doha, Italie/Espagne, Chine/Japon, Brésil/Argentine, Maroc/Tunisie, Suisse/Belgique, Égypte/Grèce
+Moto-taxi/Taxi, Tontine/Banque, Pagne/Boubou, Afrobeats/Amapiano, Coupé-décalé/Ndombolo, Zouk/Kizomba, Rap/Slam, Reggae/Dancehall, Rumba/Salsa, Gospel/Chorale, Djembé/Balafon, Dot/Fiançailles, Chef de village/Maire, Griot/Conteur, Marabout/Voyant, Sorcier/Magicien, Deuil/Enterrement, Call-box/Cabine téléphonique, Délestage/Coupure d'eau, Bouchon/Accident
+Vin rouge/Vin blanc, Whisky/Cognac, Champagne/Bière, Rhum/Vodka, Café/Thé, Coca-Cola/Pepsi, Limonade/Eau gazeuse, Lait/Crème, Cocktail/Smoothie, Bouteille/Canette, Verre/Tasse, Tire-bouchon/Décapsuleur, Gueule de bois/Migraine, Apéritif/Dessert, Sirop/Jus
+Pizza/Burger, Sucre/Miel, Mayonnaise/Ketchup, Mangue/Papaye, Glace/Yaourt, Kebab/Tacos, Pâtes/Riz, Lasagnes/Raviolis, Sushi/Nems, Crêpe/Gaufre, Pain/Biscotte, Beurre/Margarine, Fromage/Jambon, Omelette/Œuf dur, Saucisse/Boudin, Steak/Côtelette, Crevette/Crabe, Thon/Sardine, Tomate/Poivron, Oignon/Échalote, Carotte/Navet, Avocat/Concombre, Haricot/Petit pois, Champignon/Truffe, Orange/Mandarine, Citron/Pamplemousse, Fraise/Framboise, Ananas/Noix de coco, Pomme/Poire, Pastèque/Melon, Raisin/Cerise, Chocolat/Caramel, Bonbon/Chewing-gum, Gâteau/Tarte, Confiture/Nutella, Chips/Pop-corn, Soupe/Ragoût, Barbecue/Pique-nique, Cannelle/Vanille, Cacahuète/Noix de cajou
+WhatsApp/Telegram, TikTok/YouTube, Facebook/Instagram, Snapchat/Messenger, Netflix/Cinéma, Spotify/Radio, Google/Wikipédia, Uber/Taxi-brousse, iPhone/Samsung, Selfie/Portrait, Emoji/Sticker, Story/Statut, Like/Commentaire, Abonné/Ami, Influenceur/Célébrité, Spam/Publicité, Mot de passe/Code PIN, Wi-Fi/Bluetooth, Clavier/Souris, Robot/Drone, Bug/Virus, Message vocal/Appel, Visioconférence/Télévision, Podcast/Livre audio, Mail/Lettre, PlayStation/Xbox, FIFA/Mario Kart, Hacker/Espion, Écouteurs/Casque, Chargeur/Batterie
+DJ/Chanteur, Guitare/Piano, Violon/Violoncelle, Trompette/Saxophone, Tambour/Batterie de musique, Boîte de nuit/Bar, Karaoké/Concert, Micro/Haut-parleur, Danseur/Acrobate, Théâtre/Opéra, Film/Série, Acteur/Mannequin, Comédie/Drame, Dessin animé/Bande dessinée, Cirque/Zoo, Télé-réalité/Jeu télévisé, Casting/Entretien d'embauche, Applaudissements/Sifflets, Album/Single, Photo/Peinture
+Mariage/Anniversaire, Noël/Nouvel An, Carnaval/Halloween, Baptême/Communion, Saint-Valentin/Fête des mères, Cadeau/Surprise, Invitation/Convocation, Ballon/Bougie, Feu d'artifice/Laser, Père Noël/Lutin
+Église/Mosquée, École/Université, Hôpital/Pharmacie, Marché/Supermarché, Restaurant/Cantine, Hôtel/Auberge, Prison/Caserne, Musée/Bibliothèque, Château/Palais, Immeuble/Maison, Village/Quartier, Pont/Tunnel, Aéroport/Gare, Stade/Gymnase, Coiffeur/Barbier, Ascenseur/Escalier, Balcon/Terrasse, Cave/Grenier, Cuisine/Salle de bain, Jardin/Parc
+Plage/Piscine, Mer/Lac, Rivière/Cascade, Montagne/Colline, Désert/Savane, Forêt/Jungle, Île/Presqu'île, Volcan/Geyser, Soleil/Lune, Étoile/Planète, Pluie/Neige, Orage/Tempête, Brouillard/Fumée, Arc-en-ciel/Aurore boréale, Tremblement de terre/Tsunami, Rose/Tulipe, Arbre/Buisson, Sable/Poussière, Or/Argent, Diamant/Perle
+Avion/Hélicoptère, Train/Métro, Vélo/Trottinette, Bus/Tramway, Camion/Tracteur, Bateau/Pirogue, Voiture/Moto, Fusée/Satellite, Ambulance/Corbillard, Volant/Guidon, Passeport/Carte d'identité, Valise/Sac à dos, Vacances/Week-end, Touriste/Voyageur, GPS/Boussole, Permis/Diplôme, Klaxon/Sirène, Feu rouge/Panneau stop, Pilote/Chauffeur, Parachute/Parapente
+Médecin/Infirmier, Policier/Gendarme, Avocat du barreau/Juge, Professeur/Élève, Président/Roi, Ministre/Député, Boulanger/Pâtissier, Cuisinier/Serveur, Mécanicien/Plombier, Électricien/Informaticien, Pasteur/Prêtre, Journaliste/Écrivain, Pompier/Secouriste, Soldat/Garde du corps, Patron/Client, Stagiaire/Apprenti, Dentiste/Ophtalmologue, Couturier/Cordonnier, Agriculteur/Jardinier, Pêcheur/Chasseur, Détective/Commissaire, Salaire/Prime, Réunion/Conférence, Grève/Manifestation, Facture/Reçu
+Voisin/Colocataire, Père/Oncle, Mère/Belle-mère, Frère/Cousin, Grand-père/Ancêtre, Jumeaux/Sosies, Bébé/Enfant, Copain/Mari, Ex/Crush, Célibataire/Divorcé, Bisou/Câlin, Drague/Compliment, Jalousie/Colère, Amour/Amitié, Secret/Mensonge, Ragot/Rumeur, Trahison/Vengeance, Alliance/Complot, Peur/Stress, Honte/Timidité, Rêve/Cauchemar, Courage/Folie, Chance/Destin, Promesse/Pari, Dispute/Débat, Fou rire/Sourire, Larme/Sueur, Ronflement/Bâillement, Sieste/Insomnie, Paresse/Fatigue
+Lion/Tigre, Chien/Loup, Chat/Lapin, Crocodile/Serpent, Abeille/Guêpe, Éléphant/Hippopotame, Girafe/Autruche, Singe/Gorille, Cheval/Âne, Vache/Chèvre, Mouton/Porc, Poule/Canard, Aigle/Vautour, Perroquet/Pigeon, Requin/Dauphin, Baleine/Pieuvre, Tortue/Escargot, Grenouille/Caméléon, Souris grise/Hamster, Araignée/Scorpion, Mouche/Moustique, Papillon/Libellule, Fourmi/Termite, Chauve-souris/Hibou, Hyène/Chacal, Miel de forêt/Cire
+Football/Basket, Boxe/Judo, Tennis/Ping-pong, Natation/Plongée, Course à pied/Randonnée, Rugby/Handball, Volley/Badminton, Ski/Surf, Catch/Karaté, Yoga/Pilates, Musculation/Gymnastique, Penalty/Coup franc, Carton rouge/Carton jaune, Arbitre/Entraîneur, Gardien de but/Défenseur, Médaille/Coupe, Messi/Ronaldo, Eto'o/Drogba, Mbappé/Neymar, Coupe du monde/CAN, Échecs/Dames, Ludo/Monopoly, Poker/Belote, Loto/Casino, Cache-cache/Colin-maillard
+Montre/Bracelet, Lunettes/Masque, Parfum/Savon, Chaussure/Sandale, Talons/Baskets, Chemise/T-shirt, Costume/Uniforme, Robe/Jupe, Jean/Short, Casquette/Chapeau, Écharpe/Cravate, Bague/Collier, Perruque/Tresses, Barbe/Moustache, Rouge à lèvres/Vernis, Tatouage/Piercing, Manteau/Pull, Chaussettes/Gants, Pyjama/Peignoir, Ceinture/Bretelles, Miroir/Vitre, Peigne/Brosse, Shampoing/Gel douche, Coton-tige/Cure-dent, Rasoir/Ciseaux
+Canapé/Lit, Ordinateur/Tablette, Livre/Journal, Chaise/Tabouret, Table/Bureau, Armoire/Commode, Oreiller/Couverture, Rideau/Volet, Porte/Fenêtre, Clé/Cadenas, Lampe/Torche, Ventilateur/Climatiseur, Réfrigérateur/Congélateur, Four/Micro-ondes, Casserole/Marmite, Fourchette/Cuillère, Couteau/Machette, Assiette/Plateau, Balai/Aspirateur, Éponge/Serpillière, Marteau/Tournevis, Clou/Vis, Échelle/Escabeau, Parapluie/Parasol, Stylo/Crayon, Cahier/Agenda, Gomme/Correcteur, Horloge/Réveil, Pièce/Billet, Carte bancaire/Chèque, Portefeuille/Sac à main, Allumette/Briquet, Cigarette/Chicha, Poubelle/Recyclage, Seau/Bassine, Corde/Chaîne, Drapeau/Banderole, Trésor/Butin, Dictionnaire/Encyclopédie, Jumelles/Télescope
+Vampire/Zombie, Fantôme/Démon, Ange/Fée, Sirène de mer/Mami Wata, Dragon/Dinosaure, Superman/Batman, Pirate/Corsaire, Cow-boy/Shérif, Ninja/Samouraï, Extraterrestre/Astronaute, Prince/Chevalier, Princesse/Reine, Paradis/Enfer, Potion/Poison, Baguette magique/Sceptre, Horoscope/Prophétie, Momie/Squelette, Géant/Ogre, Loup-garou/Yéti, Trône/Couronne
+"""
+
+
+def lire_paires(texte):
+    paires = []
+    for morceau in texte.replace("\n", ",").split(","):
+        mots = [m.strip() for m in morceau.split("/")]
+        if len(mots) == 2 and all(mots) and mots[0] != mots[1] and tuple(mots) not in paires:
+            paires.append(tuple(mots))
+    return paires
+
+
+def toutes_les_paires():
+    perso = FICHIER_PERSO.read_text(encoding="utf-8") if FICHIER_PERSO.exists() else ""
+    return lire_paires(MOTS + "\n" + perso)
+
 
 REGLES = (
     "🕵️ <b>Undercover</b>\n\n"
     "• Les <b>Civils</b> ont tous le même mot.\n"
     "• L'<b>Undercover</b> a un mot proche, et il ne le sait pas.\n"
-    "• <b>Mr. White</b> (dès 5 joueurs) n'a aucun mot : il bluffe.\n\n"
+    "• <b>Mr. White</b> (possible dès 5 joueurs) n'a aucun mot : il bluffe.\n\n"
     "À chaque tour, chacun donne un indice d'un mot ou deux, puis on vote. "
     "Ne dites jamais votre mot secret !\n\n"
     "🏆 Les Civils gagnent s'ils éliminent tous les infiltrés. Les infiltrés "
@@ -59,6 +84,9 @@ NOMS = {"civil": "Civil 👤", "undercover": "Undercover 🕵️", "white": "Mr.
 
 
 # ---------- Moteur ----------
+hasard = random.SystemRandom()
+
+
 def normalise(texte):
     t = unicodedata.normalize("NFD", texte.casefold())
     t = "".join(c if c.isalnum() else " " for c in t if not unicodedata.combining(c))
@@ -69,16 +97,31 @@ def normalise(texte):
 
 
 def repartition(n):
-    """Nombre (d'undercovers, de Mr. White) pour n joueurs."""
-    if n < 5:
-        return 1, 0
-    if n < 7:
-        return 1, 1
-    if n < 9:
-        return 2, 1
-    if n < 12:
-        return 3, 1
-    return 3, 2
+    """Tire au sort le nombre (d'undercovers, de Mr. White) pour n joueurs."""
+    maxi = 1 if n < 5 else 2 if n < 7 else 3 if n < 9 else 4 if n < 12 else 5
+    total = hasard.randint(max(1, maxi - 1), maxi)
+    white = hasard.randint(0, min(total - 1, 2 if n >= 12 else 1))
+    return total - white, white
+
+
+def tirer_paire(chat_id):
+    """Une paire au hasard, sans répétition dans le groupe tant qu'il en reste."""
+    try:
+        historique = json.loads(FICHIER_HISTORIQUE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        historique = {}
+    vues = historique.get(str(chat_id), [])
+    paires = toutes_les_paires()
+    restantes = [p for p in paires if "/".join(p) not in vues]
+    if not restantes:
+        restantes, vues = paires, []
+    paire = hasard.choice(restantes)
+    historique[str(chat_id)] = vues + ["/".join(paire)]
+    try:
+        FICHIER_HISTORIQUE.write_text(json.dumps(historique, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        logging.warning("Historique des paires non enregistré")
+    return paire
 
 
 class Partie:
@@ -91,24 +134,25 @@ class Partie:
         self.tour, self.indices, self.votes, self.candidats = 0, {}, {}, []
         self.tous_indices = set()
         self.revote, self.accuse = False, None
+        self.compo, self.fin_etape = (0, 0), 0.0
         self.etape = 0             # change à chaque étape : périme minuteurs et boutons
         self.verrou = asyncio.Lock()
 
     def distribuer(self):
         ids = list(self.joueurs)
-        random.shuffle(ids)
-        u, w = repartition(len(ids))
+        hasard.shuffle(ids)
+        u, w = self.compo = repartition(len(ids))
         roles = ["undercover"] * u + ["white"] * w
         roles += ["civil"] * (len(ids) - len(roles))
         self.roles = dict(zip(ids, roles))
-        self.mot_civil, self.mot_undercover = random.sample(random.choice(PAIRES), 2)
+        self.mot_civil, self.mot_undercover = hasard.sample(tirer_paire(self.chat_id), 2)
         self.vivants = list(self.joueurs)
 
     def mot_de(self, uid):
         return {"civil": self.mot_civil, "undercover": self.mot_undercover}.get(self.roles[uid])
 
     def nouvel_ordre(self):
-        ordre = random.sample(self.vivants, len(self.vivants))
+        ordre = hasard.sample(self.vivants, len(self.vivants))
         # Mr. White ne parle jamais en premier.
         i = next(i for i, u in enumerate(ordre) if self.roles[u] != "white")
         self.ordre = ordre[i:] + ordre[:i]
@@ -144,6 +188,7 @@ async def envoyer(bot, p, texte, clavier=None):
 def minuteur(bot, p, secondes, action):
     p.etape += 1
     etape = p.etape
+    p.fin_etape = asyncio.get_running_loop().time() + secondes
 
     async def attendre():
         await asyncio.sleep(secondes)
@@ -151,13 +196,63 @@ def minuteur(bot, p, secondes, action):
             if p.etape == etape and p.phase != "fin":
                 await action(bot, p)
 
-    tache = asyncio.create_task(attendre())
+    lancer(attendre())
+
+
+def lancer(coroutine):
+    tache = asyncio.create_task(coroutine)
     _taches.add(tache)
     tache.add_done_callback(_taches.discard)
 
 
+def barre(restant, total):
+    plein = max(0, min(10, round(10 * restant / total)))
+    couleur = "🟩" if restant > total / 2 else "🟧" if restant > 10 else "🟥"
+    return f"⏱ {couleur * plein}{'⬜' * (10 - plein)} <b>{restant} s</b>"
+
+
+async def chrono(bot, p, etape, total, message=None, texte="", clavier=None):
+    """Compte à rebours visible. Sans message fourni, il en crée un puis l'efface."""
+    a_part = message is None
+    heure = asyncio.get_running_loop().time
+    reperes = [t for t in range(total - INTERVALLE_CHRONO, 10, -INTERVALLE_CHRONO)] + [10, 5]
+
+    def contenu(restant):
+        suivi = f"\n🗳 {len(p.votes)}/{len(p.vivants)} ont voté" if p.phase == "vote" else ""
+        return f"{texte}{barre(restant, total)}{suivi}"
+
+    try:
+        if a_part:
+            await asyncio.sleep(1.5)  # inutile si le joueur répond aussitôt
+            if p.etape != etape or p.phase == "fin":
+                return
+            message = await envoyer(bot, p, contenu(round(p.fin_etape - heure())), clavier)
+        for repere in reperes:
+            attente = p.fin_etape - repere - heure()
+            if attente < 0:
+                continue
+            while attente > 0 and p.etape == etape and p.phase != "fin":
+                await asyncio.sleep(min(attente, 1))
+                attente = p.fin_etape - repere - heure()
+            if p.etape != etape or p.phase == "fin":
+                break
+            try:
+                await message.edit_text(contenu(repere), parse_mode=ParseMode.HTML,
+                                        reply_markup=clavier)
+            except TelegramError as e:
+                logging.info("Chrono non actualisé : %s", e)
+        while p.etape == etape and p.phase != "fin":
+            await asyncio.sleep(0.5)
+        if a_part:
+            await message.delete()
+        else:
+            await message.edit_text(f"{texte}🔒 <b>Vote clos</b>", parse_mode=ParseMode.HTML)
+    except TelegramError as e:
+        logging.info("Chrono interrompu : %s", e)
+
+
 def bouton_mot():
-    return InlineKeyboardMarkup([[InlineKeyboardButton("🔐 Voir mon mot", callback_data="mot")]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🔐 Voir mon mot", callback_data="mot", style="primary")]])
 
 
 def vue_salon(p):
@@ -165,9 +260,9 @@ def vue_salon(p):
     texte = (f"🕵️ <b>Undercover</b> : qui joue ?\n\n{noms}\n\n"
              f"{len(p.joueurs)} joueur(s), minimum {MIN_JOUEURS}. /regles pour les règles.")
     clavier = InlineKeyboardMarkup([
-        [InlineKeyboardButton("✋ Rejoindre", callback_data="join"),
+        [InlineKeyboardButton("✋ Rejoindre", callback_data="join", style="success"),
          InlineKeyboardButton("🚪 Quitter", callback_data="leave")],
-        [InlineKeyboardButton("▶️ Lancer", callback_data="go")]])
+        [InlineKeyboardButton("▶️ Lancer", callback_data="go", style="primary")]])
     return texte, clavier
 
 
@@ -190,6 +285,7 @@ async def demander_indice(bot, p):
     await envoyer(bot, p, f"🎤 {lien(p, uid)}, <b>réponds à ce message</b> avec ton indice "
                           f"({DUREE_INDICE} s).",
                   ForceReply(selective=True, input_field_placeholder="Ton indice"))
+    lancer(chrono(bot, p, p.etape, DUREE_INDICE, clavier=bouton_mot()))
 
 
 async def sauter_indice(bot, p):
@@ -202,14 +298,19 @@ async def ouvrir_vote(bot, p):
     minuteur(bot, p, DUREE_VOTE, cloturer_vote)
     recap = "\n".join(f"• {escape(p.joueurs[u])} : <i>{escape(i)}</i>"
                       for u, i in p.indices.items())
-    boutons = [[InlineKeyboardButton(p.joueurs[u], callback_data=f"v:{p.etape}:{u}")]
+    boutons = [[InlineKeyboardButton(f"☠️ {p.joueurs[u]}", callback_data=f"v:{p.etape}:{u}",
+                                     style="danger")]
                for u in p.candidats]
     titre = "⚖️ <b>Égalité, on revote</b>" if p.revote else "🗳 <b>Qui est l'infiltré ?</b>"
-    await envoyer(bot, p, f"{titre}\n\n{recap}\n\nVote secret, modifiable tant que tout le "
-                          f"monde n'a pas voté ({DUREE_VOTE} s).", InlineKeyboardMarkup(boutons))
+    texte = (f"{titre}\n\n{recap}\n\nVote secret, modifiable tant que tout le monde "
+             "n'a pas voté.\n\n")
+    clavier = InlineKeyboardMarkup(boutons)
+    message = await envoyer(bot, p, texte + barre(DUREE_VOTE, DUREE_VOTE), clavier)
+    lancer(chrono(bot, p, p.etape, DUREE_VOTE, message, texte, clavier))
 
 
 async def cloturer_vote(bot, p):
+    p.etape += 1  # ferme le vote et son chrono
     detail = "\n".join(f"{escape(p.joueurs[a])} → {escape(p.joueurs[b])}"
                        for a, b in p.votes.items()) or "Aucun vote."
     await envoyer(bot, p, f"📊 <b>Votes</b>\n{detail}")
@@ -236,11 +337,13 @@ async def eliminer(bot, p, uid):
         await envoyer(bot, p, f"👻 {lien(p, uid)}, dernière chance : <b>réponds à ce message</b> "
                               f"avec le mot des Civils ({DUREE_WHITE} s).",
                       ForceReply(selective=True, input_field_placeholder="Le mot des Civils"))
+        lancer(chrono(bot, p, p.etape, DUREE_WHITE))
     else:
         await suite(bot, p)
 
 
 async def white_rate(bot, p):
+    p.etape += 1
     await envoyer(bot, p, "❌ Raté, Mr. White n'a pas trouvé.")
     await suite(bot, p)
 
@@ -383,7 +486,7 @@ async def bouton_salon(q, bot, p, uid, data):
             await q.answer()
             await q.edit_message_reply_markup(None)
             p.distribuer()
-            u, w = repartition(len(p.joueurs))
+            u, w = p.compo
             await envoyer(bot, p, f"🎬 C'est parti ! Infiltrés : {u} Undercover, {w} Mr. White.\n"
                                   "Touchez le bouton : vous seul verrez votre mot.", bouton_mot())
             await debut_tour(bot, p)
