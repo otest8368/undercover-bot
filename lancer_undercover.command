@@ -16,7 +16,7 @@ while true; do
     continue
   fi
   export UNDERCOVER_TOKEN
-  echo "Démarrage du bot. Arrêt : Ctrl+C."
+  echo "Connexion à Telegram..."
   caffeinate -i .venv/bin/python undercover_bot.py && break
   echo
   read -q "REP?Le bot s'est arrêté sur une erreur. Changer le token ? (y/n) " || break

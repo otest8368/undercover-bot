@@ -24,3 +24,12 @@ Ces paires s'ajoutent à celles de `MOTS`, dans `undercover_bot.py`, dès la par
 
 Une paire ne revient pas dans un groupe tant qu'il en reste d'autres. Pour remettre
 l'historique à zéro, supprime `paires_jouees.json`.
+
+## Pendant la partie
+
+- `/indice` suivi du mot : proposer son indice. Le groupe ne le voit qu'après validation
+  (Telegram doit être à jour).
+- Mr. White éliminé répond au message du bot, ou utilise `/deviner`.
+- Au vote, chacun voit son propre choix en rouge.
+
+En cas de problème, le détail technique est dans `erreurs.log`.
